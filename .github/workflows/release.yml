@@ -40,20 +40,35 @@ jobs:
       - name: Checkout source repository
         uses: actions/checkout@v7
 
-      - name: Update Homebrew formula
-        uses: mislav/bump-homebrew-formula-action@v4
+      - name: Set up Homebrew
+        uses: Homebrew/actions/setup-homebrew@main
+
+      - name: Trust the Homebrew tap
+        run: brew trust ${{ github.repository }}
+
+      - name: Update formula version, checksum, and Python resources
         env:
-          COMMITTER_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HOMEBREW_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HOMEBREW_NO_AUTO_UPDATE: 1
+        run: |
+          TAP="${GITHUB_REPOSITORY/homebrew-/}"
+          brew bump-formula-pr --write-only --no-audit --url="$FORMULA_URL" "$TAP/$FORMULA_NAME"
+          brew update-python-resources --ignore-main-package-cooldown "$TAP/$FORMULA_NAME"
+
+      - name: Show changes in Git
+        run: git diff --patch --stat
+
+      - name: Commit changes and create pull request
+        id: create-pull-request
+        uses: peter-evans/create-pull-request@v8
         with:
-          formula-name: ${{ env.FORMULA_NAME }}
-          formula-path: Formula/${{ env.FORMULA_NAME }}.rb
-          download-url: ${{ env.FORMULA_URL }}
-          homebrew-tap: ${{ github.repository }}
-          tag-name: v${{ env.FORMULA_NEW_VERSION }}
-          base-branch: master
-          create-pullrequest: true
           commit-message: Updated formula to version ${{ env.FORMULA_NEW_VERSION }}
+          title: Update formula to version ${{ env.FORMULA_NEW_VERSION }}
+          body: This pull request updates the ${{ env.FORMULA_NAME }} formula to version ${{ env.FORMULA_NEW_VERSION }}, including its Python resources.
+          branch: bump-${{ env.FORMULA_NAME }}-${{ env.FORMULA_NEW_VERSION }}
+          base: master
+          delete-branch: true
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
 
       - name: Give pre-commit a little time to start running to prevent error
         run: sleep 10
@@ -63,7 +78,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: | # Ignore errors if pull request can't be merged. Then we just have to do it manually.
           sleep 2
-          PULL_REQUEST_NUMBER=$(gh pr list --json number --jq ".[0].number" || echo "")
+          PULL_REQUEST_NUMBER="${{ steps.create-pull-request.outputs.pull-request-number }}"
           if [ -n "$PULL_REQUEST_NUMBER" ]; then
             gh pr merge "$PULL_REQUEST_NUMBER" --auto --merge --delete-branch || true
           fi
